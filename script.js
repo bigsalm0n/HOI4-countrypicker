@@ -235,12 +235,20 @@ function drawWheel(canvasId, items, rotation, highlightIndex = -1) {
     ctx.fill();
 
     if (items.length === 0) {
+        // No hub or pointer on an empty wheel — nothing to point at, and they
+        // would be drawn over this label.
         ctx.fillStyle = cfg.label.color;
-        ctx.font = labelFont(size);
+        ctx.font = `${Math.max(16, Math.round(size * 0.042))}px "Marcellus SC", serif`;
         ctx.textAlign = 'center';
         ctx.textBaseline = 'middle';
+        ctx.shadowColor = cfg.label.shadow;
+        ctx.shadowBlur = cfg.label.shadowBlur;
         ctx.fillText(cfg.emptyText, cx, cy);
-    } else {
+        ctx.shadowBlur = 0;
+        return;
+    }
+
+    {
         const arc = TAU / items.length;
 
         items.forEach((item, i) => {
@@ -690,6 +698,40 @@ function enterCountry() {
     renderCrates();
     renderAssignments();
     updateDraftUI();
+    fitCrateGrid();
+}
+
+// Pick the smallest column count whose grid still fits the viewport height,
+// so the whole draft board is visible without scrolling where possible.
+function fitCrateGrid() {
+    const grid = document.getElementById('crate-grid');
+    const n = state.draft.cratePool.length;
+    if (!n || state.phase !== 'country') return;
+
+    const gap = 14;               // matches .crate-grid gap
+    const aspect = 5 / 4;         // matches .crate aspect-ratio 4/5
+    const minCardW = 64;
+    const maxCardW = 170;
+    const width = grid.clientWidth;
+    const top = grid.getBoundingClientRect().top;
+    const height = Math.max(240, window.innerHeight - top - 120); // room for Complete Draft
+
+    const minCols = Math.max(1, Math.ceil((width + gap) / (maxCardW + gap)));
+    let cols = null;
+    for (let c = minCols; c <= n; c++) {
+        const cardW = (width - gap * (c - 1)) / c;
+        if (cardW < minCardW) break;
+        const rows = Math.ceil(n / c);
+        if (rows * cardW * aspect + (rows - 1) * gap <= height) {
+            cols = c;
+            break;
+        }
+    }
+    if (cols === null) {
+        // Nothing fits the height; use the densest readable layout and let the page scroll.
+        cols = Math.max(1, Math.floor((width + gap) / (minCardW + gap)));
+    }
+    grid.style.gridTemplateColumns = `repeat(${cols}, 1fr)`;
 }
 
 function renderCrates() {
@@ -972,12 +1014,15 @@ function wireEvents() {
     window.addEventListener('resize', () => {
         clearTimeout(resizeTimer);
         resizeTimer = setTimeout(() => {
-            if (state.phase !== 'order') return;
-            if (state.wheel.isSpinning) {
-                state.wheel.resizePending = true; // consumed when the spin ends
-            } else {
-                sizeWheel();
-                redrawWheel();
+            if (state.phase === 'country') {
+                fitCrateGrid();
+            } else if (state.phase === 'order') {
+                if (state.wheel.isSpinning) {
+                    state.wheel.resizePending = true; // consumed when the spin ends
+                } else {
+                    sizeWheel();
+                    redrawWheel();
+                }
             }
         }, 150);
     });

@@ -90,7 +90,7 @@ img {
 
 .masthead {
     width: 100%;
-    max-width: 1280px;
+    max-width: min(1780px, 96vw);
     margin: 0 auto;
     padding-bottom: var(--space-5);
 }
@@ -130,11 +130,19 @@ img {
    ========================================================================= */
 
 .container {
-    max-width: 1280px;
+    max-width: min(1780px, 96vw);
     margin: 0 auto;
     display: flex;
     flex-direction: column;
     gap: var(--space-6);
+}
+
+/* The draft board uses the full width; text-heavy phases stay readable */
+#setup-phase .panel-body,
+#order-phase .panel-body {
+    width: 100%;
+    max-width: 1200px;
+    margin-inline: auto;
 }
 
 .phase-container {
@@ -1118,7 +1126,7 @@ img {
 @media (min-width: 1100px) {
     .draft-layout {
         display: grid;
-        grid-template-columns: 2.2fr 1fr;
+        grid-template-columns: minmax(0, 1fr) 340px;
         align-items: start;
     }
 }

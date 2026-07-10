@@ -47,7 +47,4 @@ Review the final roster.
 2. Open `index.html` in any modern web browser.
 3. No build steps or server required (Vanilla JS/HTML/CSS).
 
-## Credits
 
-- Built for HOI4 Multiplayer communities.
-- Uses [flagcdn.com](https://flagcdn.com) for country flags.

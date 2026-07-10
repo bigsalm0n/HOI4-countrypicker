@@ -12,7 +12,7 @@ const SPIN_CONFIG = {
     minDurationMs: 4000,    // spin length: 4..6 s, frame-rate independent
     extraDurationMs: 2000,
     edgeMarginFrac: 0.08,   // don't land the pointer on a segment divider (cosmetic only)
-    flickThreshold: 0.05,   // rad per pointermove needed for a drag-flick to trigger a spin
+    flickVelocity: 3,       // rad/s of smoothed drag velocity needed for a flick to trigger a spin
     winnerHoldMs: 600,      // highlight the winning segment before resolving
 };
 
@@ -102,7 +102,9 @@ function prefersReducedMotion() {
 }
 
 function initials(name) {
-    return name.split(/\s+/).filter(Boolean).map(w => w[0]).join('').toUpperCase().slice(0, 3);
+    // [...w] iterates code points, so emoji and other astral characters survive.
+    const letters = name.split(/\s+/).filter(Boolean).map(w => [...w][0]);
+    return [...letters.join('').toUpperCase()].slice(0, 3).join('');
 }
 
 /* =========================================================================
@@ -121,7 +123,8 @@ const state = {
         isSpinning: false,
         rafId: null,
         cssSize: WHEEL_CONFIG.maxCssSize,
-        drag: { active: false, lastAngle: 0, lastDelta: 0 },
+        resizePending: false,
+        drag: { active: false, pointerId: null, lastAngle: 0, lastTime: 0, velocity: 0 },
     },
     draft: {
         orderQueue: [],
@@ -129,7 +132,9 @@ const state = {
         cratePool: [],      // crate i permanently holds cratePool[i]
         crateStatus: [],    // 'sealed' | 'opened' | 'burned'
         lastOpenedCrateId: null,
-        assignments: {},    // { playerName: [country, ...] }
+        // Object.create(null): player names like "constructor" must not hit
+        // inherited Object.prototype members.
+        assignments: Object.create(null), // { playerName: [country, ...] }
     },
 };
 
@@ -371,44 +376,61 @@ function spinToWinner(items, canvasId, onWin) {
         setTimeout(() => {
             state.wheel.isSpinning = false;
             onWin(items[winnerIndex], winnerIndex);
+            // Apply any resize that arrived while the spin was running.
+            if (state.wheel.resizePending) {
+                state.wheel.resizePending = false;
+                sizeWheel();
+                redrawWheel();
+            }
         }, hold);
     });
 }
 
 function wireWheelPointer(canvas) {
     canvas.addEventListener('pointerdown', (e) => {
-        if (state.wheel.isSpinning || state.wheelPlayers.length === 0) return;
-        state.wheel.drag.active = true;
-        state.wheel.drag.lastAngle = getPointerAngle(e, canvas);
-        state.wheel.drag.lastDelta = 0;
-        canvas.setPointerCapture(e.pointerId);
+        const d = state.wheel.drag;
+        if (d.active || state.wheel.isSpinning || state.wheelPlayers.length === 0) return;
+        d.active = true;
+        d.pointerId = e.pointerId;
+        d.lastAngle = getPointerAngle(e, canvas);
+        d.lastTime = performance.now();
+        d.velocity = 0;
+        try { canvas.setPointerCapture(e.pointerId); } catch (err) {}
     });
 
     canvas.addEventListener('pointermove', (e) => {
         const d = state.wheel.drag;
-        if (!d.active) return;
+        if (!d.active || e.pointerId !== d.pointerId) return;
         const angle = getPointerAngle(e, canvas);
         let delta = angle - d.lastAngle;
         if (delta > Math.PI) delta -= TAU;
         if (delta < -Math.PI) delta += TAU;
         state.wheel.rotation += delta;
         d.lastAngle = angle;
-        d.lastDelta = delta;
+        // Smoothed angular velocity in rad/s — event-rate independent, and
+        // tolerant of a brief deceleration just before release.
+        const now = performance.now();
+        const dt = (now - d.lastTime) / 1000;
+        if (dt > 0) {
+            d.velocity = d.velocity * 0.6 + (delta / dt) * 0.4;
+        }
+        d.lastTime = now;
         redrawWheel();
     });
 
-    const endDrag = () => {
+    const endDrag = (e, allowSpin) => {
         const d = state.wheel.drag;
-        if (!d.active) return;
+        if (!d.active || e.pointerId !== d.pointerId) return;
         d.active = false;
-        // A flick triggers the same fair spin as the button — speed and
+        d.pointerId = null;
+        // A flick triggers the same fair spin as the button — flick speed and
         // direction are deliberately ignored so every spin is uniform.
-        if (Math.abs(d.lastDelta) > SPIN_CONFIG.flickThreshold) {
+        if (allowSpin && Math.abs(d.velocity) > SPIN_CONFIG.flickVelocity) {
             spinToWinner(state.wheelPlayers, 'order-wheel', handleOrderWin);
         }
     };
-    canvas.addEventListener('pointerup', endDrag);
-    canvas.addEventListener('pointercancel', endDrag);
+    canvas.addEventListener('pointerup', (e) => endDrag(e, true));
+    canvas.addEventListener('pointercancel', (e) => endDrag(e, false));
 }
 
 /* =========================================================================
@@ -474,9 +496,11 @@ function renderCountrySetupList() {
 
         const label = document.createElement('span');
         label.className = 'target-label';
-        if (c.code) {
+        const thumbUrl = c.customImage
+            || (c.code ? `https://flagcdn.com/w20/${c.code.toLowerCase()}.png` : null);
+        if (thumbUrl) {
             const img = document.createElement('img');
-            img.src = `https://flagcdn.com/w20/${c.code.toLowerCase()}.png`;
+            img.src = thumbUrl;
             img.alt = '';
             img.className = 'flag-frame target-flag';
             img.addEventListener('error', () => { img.style.display = 'none'; });
@@ -533,6 +557,10 @@ function addCountry() {
         showSetupError('Provide a country name and a 2-letter ISO code (e.g. "us").');
         return;
     }
+    if (state.availableCountries.some(c => c.name.toLowerCase() === name.toLowerCase())) {
+        showSetupError(`"${name}" is already in the target pool — countries must be unique.`);
+        return;
+    }
     clearSetupError();
     state.availableCountries.push({ name, code });
     nameInput.value = '';
@@ -543,7 +571,8 @@ function addCountry() {
 
 function commenceOperation() {
     const picksInput = document.getElementById('picks-input');
-    const picks = Math.min(10, Math.max(1, parseInt(picksInput.value, 10) || 3));
+    const rawPicks = parseInt(picksInput.value, 10);
+    const picks = Math.min(10, Math.max(1, Number.isNaN(rawPicks) ? 3 : rawPicks));
     picksInput.value = picks;
 
     if (state.players.length < 1) {
@@ -571,6 +600,7 @@ function enterOrder() {
     state.wheelPlayers = [...state.players];
     state.pickOrder = [];
     state.wheel.rotation = 0;
+    renderedOrderCount = 0;
 
     const spinBtn = document.getElementById('spin-order-btn');
     const proceedBtn = document.getElementById('to-country-phase-btn');
@@ -589,9 +619,14 @@ function enterOrder() {
     sizeWheel();
     redrawWheel();
     if (document.fonts && document.fonts.load) {
-        document.fonts.load('18px "Marcellus SC"').then(() => redrawWheel()).catch(() => {});
+        document.fonts.load('18px "Marcellus SC"').then(() => {
+            // Don't clobber the spin animation or the winner-highlight frame.
+            if (!state.wheel.isSpinning) redrawWheel();
+        }).catch(() => {});
     }
 }
+
+let renderedOrderCount = 0; // rows below this index already animated in
 
 function renderOrderList() {
     const ol = document.getElementById('order-list');
@@ -604,7 +639,7 @@ function renderOrderList() {
         const name = document.createElement('span');
         name.className = 'order-name';
         if (i < state.pickOrder.length) {
-            li.className = 'order-row order-row--set';
+            li.className = 'order-row order-row--set' + (i >= renderedOrderCount ? ' is-new' : '');
             name.textContent = state.pickOrder[i];
         } else {
             li.className = 'order-row order-row--pending';
@@ -614,6 +649,7 @@ function renderOrderList() {
         li.appendChild(name);
         ol.appendChild(li);
     }
+    renderedOrderCount = state.pickOrder.length;
 }
 
 function handleOrderWin(winner, index) {
@@ -643,7 +679,8 @@ function enterCountry() {
     const d = state.draft;
     d.orderQueue = state.pickOrder.flatMap(p => Array(state.picksPerPlayer).fill(p));
     d.pickIndex = 0;
-    d.assignments = {};
+    d.assignments = Object.create(null);
+    renderedLedgerCounts = Object.create(null);
     d.lastOpenedCrateId = null;
     // Crate i permanently holds cratePool[i]; the configured pool itself is
     // never mutated by the draft, so restarts need no restore step.
@@ -798,6 +835,8 @@ function updateDraftUI() {
     renderCrateState();
 }
 
+let renderedLedgerCounts = Object.create(null); // per-player rows already animated in
+
 function renderAssignments() {
     const container = document.getElementById('assignments-container');
     container.innerHTML = '';
@@ -811,9 +850,11 @@ function renderAssignments() {
         title.textContent = p;
         group.appendChild(title);
 
-        list.forEach(c => {
+        const prevCount = renderedLedgerCounts[p] || 0;
+        renderedLedgerCounts[p] = list.length;
+        list.forEach((c, idx) => {
             const row = document.createElement('div');
-            row.className = 'ledger-row';
+            row.className = 'ledger-row' + (idx >= prevCount ? ' is-new' : '');
             const url = getFlagUrl(c);
             if (url) {
                 const img = document.createElement('img');
@@ -874,13 +915,15 @@ function resetForNewDraft() {
     state.pickOrder = [];
     state.wheelPlayers = [];
     state.wheel.rotation = 0;
+    renderedOrderCount = 0;
+    renderedLedgerCounts = Object.create(null);
     Object.assign(state.draft, {
         orderQueue: [],
         pickIndex: 0,
         cratePool: [],
         crateStatus: [],
         lastOpenedCrateId: null,
-        assignments: {},
+        assignments: Object.create(null),
     });
     ['order-list', 'assignments-container', 'crate-grid', 'final-summary-container']
         .forEach(id => { document.getElementById(id).innerHTML = ''; });
@@ -929,7 +972,10 @@ function wireEvents() {
     window.addEventListener('resize', () => {
         clearTimeout(resizeTimer);
         resizeTimer = setTimeout(() => {
-            if (state.phase === 'order' && !state.wheel.isSpinning) {
+            if (state.phase !== 'order') return;
+            if (state.wheel.isSpinning) {
+                state.wheel.resizePending = true; // consumed when the spin ends
+            } else {
                 sizeWheel();
                 redrawWheel();
             }

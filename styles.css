@@ -337,6 +337,12 @@ img {
     animation: glow-pulse 1.8s ease-in-out infinite alternate;
 }
 
+/* A running box-shadow animation would override hover/active feedback */
+.btn--complete:hover:not(:disabled),
+.btn--complete:active:not(:disabled) {
+    animation: none;
+}
+
 .cta-row {
     display: flex;
     justify-content: center;
@@ -514,7 +520,7 @@ img {
 }
 
 .target-code {
-    color: var(--text-dim);
+    color: #a3b0bb; /* --text-dim fails AA on the lighter row background */
     font-size: 14px;
     flex-shrink: 0;
 }
@@ -606,7 +612,7 @@ img {
     border-radius: var(--radius);
 }
 
-.order-row--set {
+.order-row.is-new {
     animation: slide-in 220ms ease-out;
 }
 
@@ -944,6 +950,9 @@ img {
     align-items: center;
     gap: var(--space-3);
     margin-bottom: 6px;
+}
+
+.ledger-row.is-new {
     animation: slide-in 220ms ease-out;
 }
 
@@ -1101,7 +1110,7 @@ img {
         justify-items: center;
     }
 
-    .results-section {
+    .order-layout .results-section {
         max-width: none;
     }
 }
@@ -1150,8 +1159,8 @@ img {
         opacity: 0;
     }
 
-    .order-row--set,
-    .ledger-row,
+    .order-row.is-new,
+    .ledger-row.is-new,
     .summary-card,
     .crate-owner,
     .crate.burned .crate-invalid-stamp {

@@ -1,40 +1,46 @@
 # HOI4 Multiplayer Country Picker
 
-A fully interactive, military-themed web application designed for Hearts of Iron IV multiplayer groups to manage player sign-ups, determine draft order, and randomly assign countries via a "Mystery Crate" system.
+An interactive web application styled after the Hearts of Iron IV in-game interface, for HOI4 multiplayer groups to manage player sign-ups, determine draft order, and randomly assign countries via a "Mystery Crate" system.
 
 ## Features
 
 - **Mission Briefing (Setup)**:
-  - Add/Remove Recruit (Player) names.
+  - Add/Remove Commander (Player) names.
   - Customize the pool of "Strategic Targets" (Countries) with ISO flags.
   - Set the number of picks per player.
 
 - **Determine Pick Order**:
-  - Physics-based spinning wheel to determine the draft sequence.
-  - Automatic handling of the final two players.
+  - Spinning wheel to determine the draft sequence — the winner is drawn with a
+    cryptographically uniform random pick (`crypto.getRandomValues`), and the wheel
+    animates to that result, so every spin is provably fair.
+  - Spin by button or by flicking the wheel; the final remaining player is seated automatically.
 
 - **Country Requisition (Drafting)**:
-  - **Mystery Crates**: Players pick numbered "Top Secret" crates instead of a simple list.
-  - **Sequential Drafting**: Supports "Snake" or sequential pick logic (e.g., Player A picks 3 times, then Player B).
-  - **Veto System**: "Declare Invalid" button allows immediate rollback of an invalid pick (e.g., incompatible faction) while burning the crate.
-  - **Audio Effects**: Immersive sounds for wheel spins and crate openings.
+  - **Mystery Crates**: countries are shuffled onto numbered "Top Secret" dossiers
+    with a crypto-seeded Fisher–Yates shuffle at draft start — each crate genuinely
+    holds its own hidden country.
+  - **Sequential Drafting**: picks proceed in blocks (Player A picks all of theirs, then Player B, ...).
+  - **Veto System**: "Declare Invalid" rolls back the most recent pick and burns the
+    crate — the country is out for the rest of the draft. Works on every pick,
+    including the last one: the draft only ends when someone presses **Complete Draft**.
+  - **Audio Effects**: sounds for wheel spins and crate reveals.
 
-- **Operation Summary**:
+- **Peace Conference (Summary)**:
   - Final dashboard showing all assigned countries per player.
-  - "Draft Again" capability that recycles the country pool for the next round.
+  - "Draft Again" restarts with the full configured pool (drafted and burned countries return).
 
 ## Screenshots
 
 ### 1. Setup Phase
-Manage your recruits and country pool.
+Manage your commanders and country pool.
 ![Setup Phase](screenshots/ui1.png)
 
 ### 2. Pick Order Wheel
-Determine who gets first pick with a physics-based wheel.
+Determine who gets first pick with a provably fair wheel.
 ![Pick Order](screenshots/ui2.png)
 
 ### 3. Mystery Crate Drafting
-Select numbered crates to reveal your assigned country.
+Select numbered dossiers to reveal your assigned country.
 ![Crate Drafting](screenshots/ui3.png)
 
 ### 4. Final Assignments
@@ -46,5 +52,3 @@ Review the final roster.
 1. Clone the repository.
 2. Open `index.html` in any modern web browser.
 3. No build steps or server required (Vanilla JS/HTML/CSS).
-
-

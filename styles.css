@@ -1035,6 +1035,19 @@ img {
     display: none;
 }
 
+/* Revealed crate armed for Declare Invalid */
+.crate.selected .crate-face--back {
+    border-color: var(--brass);
+    box-shadow:
+        inset 0 0 12px rgba(0, 0, 0, 0.5),
+        0 0 0 1px var(--brass),
+        0 0 14px rgba(200, 163, 80, 0.45);
+}
+
+.crate.selected {
+    transform: translateY(-2px);
+}
+
 /* --- Assignments ledger ------------------------------------------------- */
 
 .ledger {

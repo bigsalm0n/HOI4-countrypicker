@@ -138,7 +138,9 @@ const state = {
         pickIndex: 0,
         cratePool: [],      // crate i permanently holds cratePool[i]
         crateStatus: [],    // 'sealed' | 'opened' | 'burned'
-        lastOpenedCrateId: null,
+        crateOwner: {},     // crateId -> player who opened it
+        selectedCrateId: null, // opened crate armed for Declare Invalid
+        repickQueue: [],    // players owed a replacement pick (FIFO)
         // Object.create(null): player names like "constructor" must not hit
         // inherited Object.prototype members.
         assignments: Object.create(null), // { playerName: [country, ...] }
@@ -756,7 +758,9 @@ function enterCountry() {
     d.pickIndex = 0;
     d.assignments = Object.create(null);
     renderedLedgerCounts = Object.create(null);
-    d.lastOpenedCrateId = null;
+    d.crateOwner = {};
+    d.selectedCrateId = null;
+    d.repickQueue = [];
     // Crate i permanently holds cratePool[i]; the configured pool itself is
     // never mutated by the draft, so restarts need no restore step.
     d.cratePool = shuffle(state.availableCountries);
@@ -866,30 +870,44 @@ function fillCrateBack(crate, country, playerName) {
 
 function renderCrateState() {
     const d = state.draft;
-    const done = d.pickIndex >= d.orderQueue.length;
+    const done = draftDone();
     document.querySelectorAll('#crate-grid .crate').forEach(crate => {
         const id = Number(crate.dataset.crateId);
         const status = d.crateStatus[id];
         crate.classList.toggle('opened', status !== 'sealed');
         crate.classList.toggle('burned', status === 'burned');
         crate.classList.toggle('locked', status === 'sealed' && done);
-        crate.disabled = status !== 'sealed' || done;
+        crate.classList.toggle('selected', id === d.selectedCrateId);
+        // Opened crates stay clickable so any past pick can be selected and vetoed.
+        crate.disabled = status === 'burned' || (status === 'sealed' && done);
     });
+}
+
+function draftDone() {
+    const d = state.draft;
+    return d.pickIndex >= d.orderQueue.length && d.repickQueue.length === 0;
 }
 
 function openCrate(crateId) {
     const d = state.draft;
-    if (d.pickIndex >= d.orderQueue.length) return;
+    if (draftDone()) return;
     if (d.crateStatus[crateId] !== 'sealed') return;
 
     playSound(crateAudio);
 
     const country = d.cratePool[crateId];
-    const player = d.orderQueue[d.pickIndex];
+    // Players owed a replacement pick (from a veto) go before the base order.
+    let player;
+    if (d.repickQueue.length > 0) {
+        player = d.repickQueue.shift();
+    } else {
+        player = d.orderQueue[d.pickIndex];
+        d.pickIndex++;
+    }
     (d.assignments[player] = d.assignments[player] || []).push(country);
     d.crateStatus[crateId] = 'opened';
-    d.lastOpenedCrateId = crateId;
-    d.pickIndex++;
+    d.crateOwner[crateId] = player;
+    d.selectedCrateId = crateId; // freshest pick is armed for veto by default
 
     const crate = document.querySelector(`.crate[data-crate-id="${crateId}"]`);
     if (crate) fillCrateBack(crate, country, player);
@@ -898,18 +916,28 @@ function openCrate(crateId) {
     updateDraftUI();
 }
 
-function vetoLastPick() {
+// Click a revealed crate to arm it for Declare Invalid (click again to disarm).
+function selectCrate(crateId) {
     const d = state.draft;
-    if (d.lastOpenedCrateId === null) return; // nothing to veto / already vetoed
+    if (d.crateStatus[crateId] !== 'opened') return;
+    d.selectedCrateId = d.selectedCrateId === crateId ? null : crateId;
+    updateDraftUI();
+}
 
-    d.pickIndex--;
-    const player = d.orderQueue[d.pickIndex];
-    if (d.assignments[player] && d.assignments[player].length > 0) {
-        d.assignments[player].pop();
-    }
+function vetoSelectedPick() {
+    const d = state.draft;
+    const id = d.selectedCrateId;
+    if (id === null || d.crateStatus[id] !== 'opened') return;
+
+    const owner = d.crateOwner[id];
+    const list = d.assignments[owner] || [];
+    const i = list.indexOf(d.cratePool[id]);
+    if (i !== -1) list.splice(i, 1);
     // The crate AND its country are burned — the country does not return.
-    d.crateStatus[d.lastOpenedCrateId] = 'burned';
-    d.lastOpenedCrateId = null;
+    d.crateStatus[id] = 'burned';
+    d.selectedCrateId = null;
+    // The owner immediately gets a replacement pick, then normal order resumes.
+    d.repickQueue.push(owner);
 
     renderAssignments();
     updateDraftUI();
@@ -917,7 +945,7 @@ function vetoLastPick() {
 
 function updateDraftUI() {
     const d = state.draft;
-    const done = d.pickIndex >= d.orderQueue.length;
+    const done = draftDone();
     const sealedLeft = d.crateStatus.some(s => s === 'sealed');
     const banner = document.getElementById('current-picker-display');
     const nameEl = banner.querySelector('.turn-name');
@@ -925,22 +953,25 @@ function updateDraftUI() {
 
     if (done) {
         nameEl.textContent = 'All requisitions complete';
-        pickEl.textContent = 'Review, or declare the last pick invalid';
+        pickEl.textContent = 'Review, or select a pick to declare invalid';
         banner.classList.add('turn-banner--done');
     } else if (!sealedLeft) {
         nameEl.textContent = 'No targets remain';
         pickEl.textContent = 'The pool is exhausted';
         banner.classList.add('turn-banner--done');
     } else {
-        const player = d.orderQueue[d.pickIndex];
+        const repick = d.repickQueue.length > 0;
+        const player = repick ? d.repickQueue[0] : d.orderQueue[d.pickIndex];
         const pickNum = (d.assignments[player] ? d.assignments[player].length : 0) + 1;
         nameEl.textContent = `${player}'s requisition`;
-        pickEl.textContent = `Pick ${pickNum} / ${state.picksPerPlayer}`;
+        pickEl.textContent = repick
+            ? 'Replacement pick'
+            : `Pick ${pickNum} / ${state.picksPerPlayer}`;
         banner.classList.remove('turn-banner--done');
     }
 
     document.getElementById('complete-draft-btn').classList.toggle('hidden', !(done || !sealedLeft));
-    document.getElementById('veto-btn').disabled = d.lastOpenedCrateId === null;
+    document.getElementById('veto-btn').disabled = d.selectedCrateId === null;
     renderCrateState();
 }
 
@@ -1031,7 +1062,9 @@ function resetForNewDraft() {
         pickIndex: 0,
         cratePool: [],
         crateStatus: [],
-        lastOpenedCrateId: null,
+        crateOwner: {},
+        selectedCrateId: null,
+        repickQueue: [],
         assignments: Object.create(null),
     });
     ['order-list', 'assignments-container', 'crate-grid', 'final-summary-container']
@@ -1082,9 +1115,12 @@ function wireEvents() {
 
     document.getElementById('crate-grid').addEventListener('click', (e) => {
         const crate = e.target.closest('.crate');
-        if (crate) openCrate(Number(crate.dataset.crateId));
+        if (!crate) return;
+        const id = Number(crate.dataset.crateId);
+        if (state.draft.crateStatus[id] === 'sealed') openCrate(id);
+        else selectCrate(id);
     });
-    document.getElementById('veto-btn').addEventListener('click', vetoLastPick);
+    document.getElementById('veto-btn').addEventListener('click', vetoSelectedPick);
     document.getElementById('complete-draft-btn').addEventListener('click', () => {
         switchPhase('summary');
     });

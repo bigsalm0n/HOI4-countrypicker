@@ -24,9 +24,11 @@ An interactive web application styled after the Hearts of Iron IV in-game interf
     with a crypto-seeded Fisher–Yates shuffle at draft start — each crate genuinely
     holds its own hidden country.
   - **Sequential Drafting**: picks proceed in blocks (Player A picks all of theirs, then Player B, ...).
-  - **Veto System**: "Declare Invalid" rolls back the most recent pick and burns the
-    crate — the country is out for the rest of the draft. Works on every pick,
-    including the last one: the draft only ends when someone presses **Complete Draft**.
+  - **Veto System**: "Declare Invalid" burns a pick — the country is out for the rest
+    of the draft and its owner immediately takes a replacement pick before normal
+    order resumes. The freshest pick is armed by default, and clicking ANY revealed
+    dossier selects it instead, so earlier picks can be invalidated retroactively —
+    even after the final pick. The draft only ends when someone presses **Complete Draft**.
   - **Audio Effects**: sounds for wheel spins and crate reveals.
 
 - **Peace Conference (Summary)**:

@@ -111,11 +111,18 @@ function initials(name) {
    State
    ========================================================================= */
 
+const TIERS = ['easy', 'medium', 'hard'];
+
 const state = {
     phase: 'setup',
+    game: 'hoi4',
+    gameCfg: {
+        hoi4: { tiers: new Set(TIERS), custom: [] },
+        eu4: { tiers: new Set(TIERS), custom: [] },
+    },
     players: [],
     picksPerPlayer: 3,
-    availableCountries: [...countries], // configured pool; ONLY setup mutates it
+    availableCountries: [], // configured pool (rebuilt by rebuildPool); ONLY setup mutates it
     pickOrder: [],
     wheelPlayers: [],
     wheel: {
@@ -469,6 +476,54 @@ function clearSetupError() {
     document.getElementById('setup-error').classList.add('hidden');
 }
 
+/* --- Campaign + difficulty presets --- */
+
+function rebuildPool() {
+    const cfg = state.gameCfg[state.game];
+    const base = GAME_DATA[state.game].countries.filter(c => cfg.tiers.has(c.tier));
+    const baseNames = new Set(base.map(c => c.name.toLowerCase()));
+    const extras = cfg.custom.filter(c => !baseNames.has(c.name.toLowerCase()));
+    state.availableCountries = [...base, ...extras];
+    renderPresetChips();
+    renderCountrySetupList();
+}
+
+function selectGame(game) {
+    state.game = game;
+    const title = GAME_DATA[game].title;
+    document.getElementById('app-title').textContent = title;
+    document.title = title;
+    document.querySelectorAll('.mode-btn').forEach(btn => {
+        btn.classList.toggle('is-active', btn.dataset.game === game);
+    });
+    clearSetupError();
+    rebuildPool();
+}
+
+function toggleTier(tier) {
+    const tiers = state.gameCfg[state.game].tiers;
+    if (tiers.has(tier)) tiers.delete(tier);
+    else tiers.add(tier);
+    rebuildPool();
+}
+
+function renderPresetChips() {
+    const cfg = state.gameCfg[state.game];
+    const counts = { easy: 0, medium: 0, hard: 0 };
+    GAME_DATA[state.game].countries.forEach(c => { counts[c.tier]++; });
+
+    document.querySelectorAll('.preset-chip[data-tier]').forEach(chip => {
+        const tier = chip.dataset.tier;
+        chip.classList.toggle('is-active', cfg.tiers.has(tier));
+        chip.querySelector('.chip-count').textContent = counts[tier];
+    });
+    // Selecting every category lights up the All category.
+    const allChip = document.querySelector('.preset-chip[data-all]');
+    allChip.classList.toggle('is-active', cfg.tiers.size === TIERS.length);
+    allChip.querySelector('.chip-count').textContent =
+        counts.easy + counts.medium + counts.hard;
+}
+
 function renderRecruitList() {
     const list = document.getElementById('recruit-list');
     list.innerHTML = '';
@@ -522,12 +577,22 @@ function renderCountrySetupList() {
         code.textContent = c.code || '';
         label.appendChild(code);
 
+        if (c.tier) {
+            const badge = document.createElement('span');
+            badge.className = `tier-badge tier-badge--${c.tier}`;
+            badge.textContent = c.tier[0].toUpperCase();
+            badge.title = c.tier;
+            label.appendChild(badge);
+        }
+
         const btn = document.createElement('button');
         btn.type = 'button';
         btn.className = 'btn btn--danger btn--icon';
         btn.textContent = '✕';
         btn.setAttribute('aria-label', `Remove ${c.name}`);
         btn.addEventListener('click', () => {
+            const cfg = state.gameCfg[state.game];
+            cfg.custom = cfg.custom.filter(cc => cc.name.toLowerCase() !== c.name.toLowerCase());
             state.availableCountries.splice(idx, 1);
             renderCountrySetupList();
         });
@@ -570,7 +635,9 @@ function addCountry() {
         return;
     }
     clearSetupError();
-    state.availableCountries.push({ name, code });
+    const country = { name, code };
+    state.gameCfg[state.game].custom.push(country);
+    state.availableCountries.push(country);
     nameInput.value = '';
     codeInput.value = '';
     nameInput.focus();
@@ -991,6 +1058,20 @@ function wireEvents() {
 
     document.getElementById('start-btn').addEventListener('click', commenceOperation);
 
+    document.querySelectorAll('.mode-btn').forEach(btn => {
+        btn.addEventListener('click', () => selectGame(btn.dataset.game));
+    });
+    document.querySelectorAll('.preset-chip').forEach(chip => {
+        chip.addEventListener('click', () => {
+            if (chip.hasAttribute('data-all')) {
+                state.gameCfg[state.game].tiers = new Set(TIERS);
+                rebuildPool();
+            } else {
+                toggleTier(chip.dataset.tier);
+            }
+        });
+    });
+
     document.getElementById('spin-order-btn').addEventListener('click', () => {
         spinToWinner(state.wheelPlayers, 'order-wheel', handleOrderWin);
     });
@@ -1030,7 +1111,7 @@ function wireEvents() {
 
 function init() {
     renderRecruitList();
-    renderCountrySetupList();
+    selectGame(state.game); // builds the pool and renders the target list
 }
 
 wireEvents();

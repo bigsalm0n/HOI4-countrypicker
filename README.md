@@ -1,12 +1,16 @@
-# HOI4 Multiplayer Country Picker
+# HOI4 / EU4 Multiplayer Country Picker
 
-An interactive web application styled after the Hearts of Iron IV in-game interface, for HOI4 multiplayer groups to manage player sign-ups, determine draft order, and randomly assign countries via a "Mystery Crate" system.
+An interactive web application styled after the Hearts of Iron IV in-game interface, for Paradox multiplayer groups to manage player sign-ups, determine draft order, and randomly assign countries via a "Mystery Crate" system. Supports two campaigns: **Hearts of Iron IV** and **Europa Universalis IV / V**.
 
 ## Features
 
 - **Mission Briefing (Setup)**:
+  - Campaign switcher: HOI4 or EU4/EU5 country pools (each remembers its own settings).
+  - Difficulty presets per campaign — **All / Easy / Medium / Hard** chips that combine
+    freely; selecting every category lights up All. Each country row shows its tier badge.
   - Add/Remove Commander (Player) names.
-  - Customize the pool of "Strategic Targets" (Countries) with ISO flags.
+  - Customize the pool of "Strategic Targets" further with manual add/remove
+    (custom countries survive preset changes).
   - Set the number of picks per player.
 
 - **Determine Pick Order**:

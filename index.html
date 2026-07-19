@@ -12,7 +12,7 @@
 </head>
 <body>
     <header class="masthead">
-        <h1>HOI4 Country Selection</h1>
+        <h1 id="app-title">HOI4 Country Selection</h1>
     </header>
 
     <main class="container">
@@ -21,8 +21,17 @@
             <div class="panel-header"><h2>Mission Briefing</h2></div>
             <div class="panel-body">
                 <div class="rules-strip">
-                    <label for="picks-input">Picks per Commander</label>
-                    <input type="number" id="picks-input" class="input input--num" value="3" min="1" max="10">
+                    <div class="rules-group" role="group" aria-label="Campaign">
+                        <span class="rules-label">Campaign</span>
+                        <div class="mode-toggle">
+                            <button type="button" class="btn mode-btn is-active" data-game="hoi4">HOI4</button>
+                            <button type="button" class="btn mode-btn" data-game="eu4">EU4 / EU5</button>
+                        </div>
+                    </div>
+                    <div class="rules-group">
+                        <label for="picks-input" class="rules-label">Picks per Commander</label>
+                        <input type="number" id="picks-input" class="input input--num" value="3" min="1" max="10">
+                    </div>
                 </div>
 
                 <p id="setup-error" class="form-error hidden" role="alert"></p>
@@ -40,6 +49,12 @@
 
                     <div class="setup-col panel--gold">
                         <h3>Strategic Targets</h3>
+                        <div class="preset-row" role="group" aria-label="Difficulty presets">
+                            <button type="button" class="preset-chip" data-all>All <span class="chip-count"></span></button>
+                            <button type="button" class="preset-chip" data-tier="easy">Easy <span class="chip-count"></span></button>
+                            <button type="button" class="preset-chip" data-tier="medium">Medium <span class="chip-count"></span></button>
+                            <button type="button" class="preset-chip" data-tier="hard">Hard <span class="chip-count"></span></button>
+                        </div>
                         <div class="setup-row">
                             <input type="text" id="new-country-name" class="input" placeholder="Country name" maxlength="40">
                             <input type="text" id="new-country-code" class="input input--code" placeholder="ISO" maxlength="2">

@@ -4,6 +4,7 @@
    Config
    ========================================================================= */
 
+const byId = id => document.getElementById(id);
 const TAU = 2 * Math.PI;
 
 const SPIN_CONFIG = {
@@ -19,17 +20,17 @@ const SPIN_CONFIG = {
 const WHEEL_CONFIG = {
     maxCssSize: 500,
     minCssSize: 240,
-    face: '#141b22',
+    face: '#18231f',
     segment: {
-        palette: ['#2a3743', '#3a3f35', '#243642', '#3d3428'],
+        palette: ['#2e4d42', '#614c33', '#294044', '#593f34', '#454f39'],
         divider: 'rgba(200, 163, 80, 0.45)',
         dividerWidth: 1.5,
         highlightWash: 'rgba(232, 216, 168, 0.14)',
     },
     rim: {
-        seatFill: '#10161c',
+        seatFill: '#141d1a',
         dark: '#5c4a22',
-        bright: '#c8a350',
+        bright: '#e7bd70',
         seat: '#060a0d',
         tick: 'rgba(200, 163, 80, 0.7)',
         tickStep: TAU / 24, // every 15 degrees
@@ -42,15 +43,15 @@ const WHEEL_CONFIG = {
         inset: 26,
     },
     hub: {
-        light: '#50637a',
-        dark: '#222d38',
+        light: '#586c5c',
+        dark: '#26392c',
         rivet: '#0d1218',
     },
     pointer: {
-        fill: '#c8a350',
+        fill: '#e7bd70',
         stroke: '#060a0d',
     },
-    emptyText: 'ORDER ESTABLISHED',
+    emptyText: 'ORDER SET',
 };
 
 /* =========================================================================
@@ -93,6 +94,7 @@ function getPointerAngle(e, canvas) {
 }
 
 function playSound(audio) {
+    if (!state.sound) return;
     audio.currentTime = 0;
     audio.play().catch(() => {});
 }
@@ -115,11 +117,12 @@ const TIERS = ['easy', 'medium', 'hard'];
 
 const state = {
     phase: 'setup',
-    game: 'hoi4',
-    gameCfg: {
-        hoi4: { tiers: new Set(TIERS), custom: [] },
-        eu4: { tiers: new Set(TIERS), custom: [] },
-    },
+    game: 'r56',
+    sound: true,
+    dlc: new Set(),
+    gameCfg: Object.fromEntries(Object.keys(GAME_DATA).map(id => [
+        id, { tiers: new Set(TIERS), custom: [], removed: new Set() },
+    ])),
     players: [],
     picksPerPlayer: 3,
     availableCountries: [], // configured pool (rebuilt by rebuildPool); ONLY setup mutates it
@@ -151,10 +154,10 @@ const wheelAudio = new Audio('audios/wheelspin.mp3');
 const crateAudio = new Audio('audios/pageturn.mp3');
 
 const sections = {
-    setup: document.getElementById('setup-phase'),
-    order: document.getElementById('order-phase'),
-    country: document.getElementById('country-phase'),
-    summary: document.getElementById('summary-phase'),
+    setup: byId('setup-phase'),
+    order: byId('order-phase'),
+    country: byId('country-phase'),
+    summary: byId('summary-phase'),
 };
 
 /* =========================================================================
@@ -172,7 +175,7 @@ function setupHiDpiCanvas(canvas, cssSize) {
 }
 
 function sizeWheel() {
-    const canvas = document.getElementById('order-wheel');
+    const canvas = byId('order-wheel');
     const housing = canvas.parentElement;
     const styles = getComputedStyle(housing);
     const pad = parseFloat(styles.paddingLeft) + parseFloat(styles.paddingRight);
@@ -187,11 +190,11 @@ function segmentFill(item, i) {
 }
 
 function labelFont(size) {
-    return `${Math.max(14, Math.round(size * 0.036))}px "Marcellus SC", serif`;
+    return `700 ${Math.max(14, Math.round(size * 0.042))}px "Barlow Condensed", sans-serif`;
 }
 
 function drawWheel(canvasId, items, rotation, highlightIndex = -1) {
-    const canvas = document.getElementById(canvasId);
+    const canvas = byId(canvasId);
     if (!canvas) return;
     const ctx = canvas.getContext('2d');
     const cfg = WHEEL_CONFIG;
@@ -247,7 +250,7 @@ function drawWheel(canvasId, items, rotation, highlightIndex = -1) {
         // No hub or pointer on an empty wheel — nothing to point at, and they
         // would be drawn over this label.
         ctx.fillStyle = cfg.label.color;
-        ctx.font = `${Math.max(16, Math.round(size * 0.042))}px "Marcellus SC", serif`;
+        ctx.font = `${Math.max(16, Math.round(size * 0.042))}px "Barlow Condensed", sans-serif`;
         ctx.textAlign = 'center';
         ctx.textBaseline = 'middle';
         ctx.shadowColor = cfg.label.shadow;
@@ -292,7 +295,7 @@ function drawWheel(canvasId, items, rotation, highlightIndex = -1) {
             const display = text.length > cfg.label.maxChars
                 ? text.slice(0, cfg.label.maxChars) + '…'
                 : text;
-            ctx.fillText(display, R - cfg.label.inset, 0);
+            ctx.fillText(display, R - cfg.label.inset, 0, R - cfg.label.inset - size * 0.1);
             ctx.restore();
         });
     }
@@ -362,6 +365,11 @@ function computeTargetRotation(itemCount, winnerIndex, fromRotation) {
 }
 
 function animateSpin(canvasId, items, targetRotation, durationMs, onDone) {
+    if (prefersReducedMotion()) {
+        state.wheel.rotation = targetRotation % TAU;
+        onDone();
+        return;
+    }
     const startRotation = state.wheel.rotation;
     const startTime = performance.now();
     cancelAnimationFrame(state.wheel.rafId);
@@ -381,17 +389,19 @@ function animateSpin(canvasId, items, targetRotation, durationMs, onDone) {
 }
 
 function spinToWinner(items, canvasId, onWin) {
-    if (state.wheel.isSpinning || items.length === 0) return;
+    if (state.wheel.isSpinning || state.wheel.drag.active || items.length === 0) return;
     const winnerIndex = cryptoInt(items.length); // uniform by construction
     const target = computeTargetRotation(items.length, winnerIndex, state.wheel.rotation);
     const duration = SPIN_CONFIG.minDurationMs + cryptoInt(SPIN_CONFIG.extraDurationMs + 1);
     state.wheel.isSpinning = true;
-    playSound(wheelAudio);
+    byId('spin-order-btn').disabled = true;
+    if (!prefersReducedMotion()) playSound(wheelAudio);
     animateSpin(canvasId, items, target, duration, () => {
         drawWheel(canvasId, items, state.wheel.rotation, winnerIndex);
         const hold = prefersReducedMotion() ? 0 : SPIN_CONFIG.winnerHoldMs;
         setTimeout(() => {
             state.wheel.isSpinning = false;
+            byId('spin-order-btn').disabled = false;
             onWin(items[winnerIndex], winnerIndex);
             // Apply any resize that arrived while the spin was running.
             if (state.wheel.resizePending) {
@@ -454,8 +464,33 @@ function wireWheelPointer(canvas) {
    Phase controller
    ========================================================================= */
 
+const phaseTitles = {
+    setup: 'Mission briefing',
+    order: 'Pick order',
+    country: 'Country draft',
+    summary: 'Draft results',
+};
+
 function switchPhase(phase) {
     state.phase = phase;
+    const setup = phase === 'setup';
+    document.body.dataset.phase = phase;
+    const current = Object.keys(sections).indexOf(phase);
+    document.querySelectorAll('.steps li').forEach((step, index) => {
+        if (index === current) step.setAttribute('aria-current', 'step');
+        else step.removeAttribute('aria-current');
+        step.classList.toggle('done', index < current);
+    });
+    byId('campaign-settings').classList.toggle('hidden', !setup);
+    const caption = byId('campaign-caption');
+    caption.classList.toggle('hidden', setup);
+    const commanders = state.players.length;
+    const countries = state.availableCountries.length;
+    caption.textContent = `${GAME_DATA[state.game].title} · ${commanders} commander${commanders === 1 ? '' : 's'} · ${countries} ${countries === 1 ? 'country' : 'countries'}`;
+    const heading = byId('app-title');
+    heading.textContent = phaseTitles[phase];
+    heading.focus({ preventScroll: true });
+    window.scrollTo(0, 0);
     Object.entries(sections).forEach(([name, el]) => {
         el.classList.toggle('hidden', name !== phase);
     });
@@ -469,202 +504,243 @@ function switchPhase(phase) {
    ========================================================================= */
 
 function showSetupError(msg) {
-    const el = document.getElementById('setup-error');
+    const el = byId('setup-error');
     el.textContent = msg;
     el.classList.remove('hidden');
+    el.scrollIntoView({ block: 'nearest' });
 }
 
 function clearSetupError() {
-    document.getElementById('setup-error').classList.add('hidden');
+    byId('setup-error').classList.add('hidden');
 }
 
-/* --- Campaign + difficulty presets --- */
-
-function rebuildPool() {
-    const cfg = state.gameCfg[state.game];
-    const base = GAME_DATA[state.game].countries.filter(c => cfg.tiers.has(c.tier));
-    const baseNames = new Set(base.map(c => c.name.toLowerCase()));
-    const extras = cfg.custom.filter(c => !baseNames.has(c.name.toLowerCase()));
-    state.availableCountries = [...base, ...extras];
-    renderPresetChips();
-    renderCountrySetupList();
+function activeConfig() {
+    return state.gameCfg[state.game];
 }
 
-function selectGame(game) {
-    state.game = game;
-    const title = GAME_DATA[game].title;
-    document.getElementById('app-title').textContent = title;
-    document.title = title;
-    document.querySelectorAll('.mode-btn').forEach(btn => {
-        btn.classList.toggle('is-active', btn.dataset.game === game);
-    });
-    clearSetupError();
-    rebuildPool();
-}
-
-function toggleTier(tier) {
-    const tiers = state.gameCfg[state.game].tiers;
-    if (tiers.has(tier)) tiers.delete(tier);
-    else tiers.add(tier);
-    rebuildPool();
-}
-
-function renderPresetChips() {
-    const cfg = state.gameCfg[state.game];
-    const counts = { easy: 0, medium: 0, hard: 0 };
-    GAME_DATA[state.game].countries.forEach(c => { counts[c.tier]++; });
-
-    document.querySelectorAll('.preset-chip[data-tier]').forEach(chip => {
+function rebuildPool(keepScroll = false) {
+    const cfg = activeConfig();
+    const eligible = GAME_DATA[state.game].countries.filter(c =>
+        (!c.dlc || state.dlc.has(c.dlc)) && !cfg.removed.has(c.name));
+    const included = eligible.filter(c => cfg.tiers.has(c.tier));
+    const names = new Set(included.map(c => c.name.toLowerCase()));
+    const extras = cfg.custom.filter(c => !names.has(c.name.toLowerCase()));
+    state.availableCountries = [...extras, ...included].sort((a, b) => a.name.localeCompare(b.name, 'en'));
+    document.querySelectorAll('.preset-chip').forEach(chip => {
         const tier = chip.dataset.tier;
-        chip.classList.toggle('is-active', cfg.tiers.has(tier));
-        chip.querySelector('.chip-count').textContent = counts[tier];
+        const active = tier ? cfg.tiers.has(tier) : cfg.tiers.size === TIERS.length;
+        chip.setAttribute('aria-pressed', active);
+        chip.querySelector('span').textContent = eligible.filter(c => !tier || c.tier === tier).length;
     });
-    // Selecting every category lights up the All category.
-    const allChip = document.querySelector('.preset-chip[data-all]');
-    allChip.classList.toggle('is-active', cfg.tiers.size === TIERS.length);
-    allChip.querySelector('.chip-count').textContent =
-        counts.easy + counts.medium + counts.hard;
+    byId('country-count').textContent = state.availableCountries.length;
+    byId('restore-btn').classList.toggle('hidden', !cfg.removed.size);
+    clearSetupError();
+    renderCountrySetupList(keepScroll);
+    if (!keepScroll && !prefersReducedMotion()) {
+        byId('country-list').animate([
+            { opacity: .4, transform: 'translateY(6px)' },
+            { opacity: 1, transform: 'none' },
+        ], { duration: 220, easing: 'ease-out' });
+    }
 }
 
-function renderRecruitList() {
-    const list = document.getElementById('recruit-list');
-    list.innerHTML = '';
-    state.players.forEach((p, idx) => {
+function selectGame() {
+    const eu = byId('game-select').value === 'eu4';
+    state.game = eu ? 'eu4' : byId('mod-select').value;
+    document.body.dataset.game = state.game;
+    document.title = GAME_DATA[state.game].title + ' · Country Picker';
+    byId('mod-box').classList.toggle('hidden', eu);
+    byId('dlc-btn').classList.toggle('hidden', state.game !== 'vanilla');
+    byId('country-search').value = '';
+    rebuildPool();
+}
+
+function setDlcSelection() {
+    const choices = byId('dlc-options').querySelectorAll('input');
+    state.dlc = new Set([...choices].filter(input => input.checked).map(input => input.value));
+    byId('dlc-btn').querySelector('span').textContent = state.dlc.size
+        ? `DLC (${state.dlc.size}/${choices.length})` : 'Select DLC';
+    rebuildPool();
+}
+
+function setupDlcOptions() {
+    const options = byId('dlc-options');
+    for (const [key, name] of Object.entries(DLC)) {
+        const countries = GAME_DATA.vanilla.countries;
+        const added = countries.filter(c => c.dlc === key).map(c => c.name);
+        const changed = countries.filter(c => c.upgrade === key).map(c => c.name);
+        const label = document.createElement('label');
+        const input = document.createElement('input');
+        input.type = 'checkbox';
+        input.value = key;
+        const detail = document.createElement('span');
+        detail.append(name);
+        if (added.length) detail.append(textNode('small', 'Adds ' + added.join(', ')));
+        if (changed.length) detail.append(textNode('small', 'Updates ' + changed.join(', ')));
+        label.append(input, detail);
+        options.append(label);
+    }
+    options.addEventListener('change', setDlcSelection);
+    for (const id of ['base-only', 'all-dlc']) {
+        byId(id).addEventListener('click', () => {
+            options.querySelectorAll('input').forEach(input => { input.checked = id === 'all-dlc'; });
+            setDlcSelection();
+        });
+    }
+}
+
+function textNode(tag, text, className = '') {
+    const el = document.createElement(tag);
+    el.textContent = text;
+    el.className = className;
+    return el;
+}
+
+function removeButton(name, remove) {
+    const btn = document.createElement('button');
+    btn.type = 'button';
+    btn.className = 'icon-btn remove';
+    btn.innerHTML = '<svg class="icon" aria-hidden="true"><use href="#i-cross"/></svg>';
+    btn.setAttribute('aria-label', 'Remove ' + name);
+    btn.addEventListener('click', remove);
+    return btn;
+}
+
+function flag(country, className) {
+    const img = new Image();
+    img.className = className;
+    img.alt = '';
+    img.addEventListener('error', () => { img.hidden = true; });
+    img.src = getFlagUrl(country);
+    return img;
+}
+
+function renderRecruitList(added = false) {
+    const list = byId('recruit-list');
+    list.replaceChildren();
+    state.players.forEach((name, idx) => {
         const li = document.createElement('li');
         li.className = 'roster-row';
-        const span = document.createElement('span');
-        span.textContent = p;
-        const btn = document.createElement('button');
-        btn.type = 'button';
-        btn.className = 'btn btn--danger btn--icon';
-        btn.textContent = '✕';
-        btn.setAttribute('aria-label', `Remove ${p}`);
-        btn.addEventListener('click', () => {
-            state.players.splice(idx, 1);
-            renderRecruitList();
-        });
-        li.appendChild(span);
-        li.appendChild(btn);
-        list.appendChild(li);
+        li.append(textNode('span', initials(name), 'initials'), textNode('span', name),
+            removeButton(name, () => {
+                state.players.splice(idx, 1);
+                clearSetupError();
+                renderRecruitList();
+            }));
+        list.append(li);
     });
-    const n = state.players.length;
-    document.getElementById('recruit-count').textContent =
-        n === 0 ? 'No commanders enlisted' : `${n} commander${n === 1 ? '' : 's'} enlisted`;
+    byId('empty-roster').classList.toggle('hidden', state.players.length > 0);
+    byId('recruit-count').textContent = state.players.length;
+    if (added) {
+        list.lastElementChild.classList.add('is-new');
+        list.scrollTop = list.scrollHeight;
+    }
 }
 
-function renderCountrySetupList() {
-    const list = document.getElementById('country-list');
-    list.innerHTML = '';
-    state.availableCountries.forEach((c, idx) => {
+function treeLabel(country) {
+    if (country.dlc) return DLC[country.dlc];
+    if (state.dlc.has(country.upgrade)) return DLC[country.upgrade];
+    return 'Base game';
+}
+
+function renderCountrySetupList(keepScroll = false) {
+    const list = byId('country-list');
+    const scroll = keepScroll ? list.scrollTop : 0;
+    const query = byId('country-search').value.trim().toLowerCase();
+    const matches = state.availableCountries.filter(c => c.name.toLowerCase().includes(query));
+    list.replaceChildren();
+    matches.forEach(c => {
         const li = document.createElement('li');
         li.className = 'target-row';
-
-        const label = document.createElement('span');
-        label.className = 'target-label';
-        const thumbUrl = c.customImage
-            || (c.code ? `https://flagcdn.com/w20/${c.code.toLowerCase()}.png` : null);
-        if (thumbUrl) {
-            const img = document.createElement('img');
-            img.src = thumbUrl;
-            img.alt = '';
-            img.className = 'flag-frame target-flag';
-            img.addEventListener('error', () => { img.style.display = 'none'; });
-            label.appendChild(img);
-        }
-        const name = document.createElement('span');
-        name.textContent = c.name;
-        label.appendChild(name);
-        const code = document.createElement('span');
-        code.className = 'target-code';
-        code.textContent = c.code || '';
-        label.appendChild(code);
-
-        if (c.tier) {
-            const badge = document.createElement('span');
-            badge.className = `tier-badge tier-badge--${c.tier}`;
-            badge.textContent = c.tier[0].toUpperCase();
-            badge.title = c.tier;
-            label.appendChild(badge);
-        }
-
-        const btn = document.createElement('button');
-        btn.type = 'button';
-        btn.className = 'btn btn--danger btn--icon';
-        btn.textContent = '✕';
-        btn.setAttribute('aria-label', `Remove ${c.name}`);
-        btn.addEventListener('click', () => {
-            const cfg = state.gameCfg[state.game];
+        const label = textNode('span', c.name, 'target-label');
+        if (state.game === 'vanilla' && c.tier) label.append(textNode('small', treeLabel(c)));
+        const tier = c.tier || 'custom';
+        const badge = textNode('span', tier, 'tier ' + tier);
+        const btn = removeButton(c.name, () => {
+            const cfg = activeConfig();
+            if (c.tier) cfg.removed.add(c.name);
             cfg.custom = cfg.custom.filter(cc => cc.name.toLowerCase() !== c.name.toLowerCase());
-            state.availableCountries.splice(idx, 1);
-            renderCountrySetupList();
+            rebuildPool(true);
         });
-
-        li.appendChild(label);
-        li.appendChild(btn);
-        list.appendChild(li);
+        li.append(flag(c, 'target-flag'), label, badge, btn);
+        list.append(li);
     });
-    const n = state.availableCountries.length;
-    document.getElementById('country-count').textContent =
-        n === 0 ? 'No targets available' : `${n} target${n === 1 ? '' : 's'} available`;
+    list.scrollTop = scroll;
+    const empty = byId('empty-pool');
+    empty.classList.toggle('hidden', matches.length !== 0);
+    empty.textContent = query ? 'No matches in the pool. Try another search or change your filters.'
+        : 'Choose a difficulty, restore removed countries or add a country.';
 }
 
-function addPlayer() {
-    const input = document.getElementById('new-player-name');
+function addPlayer(event) {
+    event.preventDefault();
+    const input = byId('new-player-name');
     const name = input.value.trim();
-    if (!name) return;
+    if (!name) {
+        input.focus();
+        showSetupError('Enter a commander name.');
+        return;
+    }
     if (state.players.some(p => p.toLowerCase() === name.toLowerCase())) {
-        showSetupError(`"${name}" is already enlisted — names must be unique.`);
+        showSetupError(`"${name}" is already enlisted. Choose a unique name.`);
         return;
     }
     clearSetupError();
     state.players.push(name);
     input.value = '';
     input.focus();
-    renderRecruitList();
+    renderRecruitList(true);
 }
 
-function addCountry() {
-    const nameInput = document.getElementById('new-country-name');
-    const codeInput = document.getElementById('new-country-code');
-    const name = nameInput.value.trim();
-    const code = codeInput.value.trim().toLowerCase();
+function addCountry(event) {
+    event.preventDefault();
+    const name = byId('new-country-name').value.trim();
+    const code = byId('new-country-code').value.trim().toLowerCase();
+    const error = byId('country-error');
     if (!name || !/^[a-z]{2}$/.test(code)) {
-        showSetupError('Provide a country name and a 2-letter ISO code (e.g. "us").');
+        error.textContent = 'Enter a country and a two-letter flag code.';
+        error.classList.remove('hidden');
         return;
     }
     if (state.availableCountries.some(c => c.name.toLowerCase() === name.toLowerCase())) {
-        showSetupError(`"${name}" is already in the target pool — countries must be unique.`);
+        error.textContent = `"${name}" is already in the pool.`;
+        error.classList.remove('hidden');
         return;
     }
-    clearSetupError();
     const country = { name, code };
-    state.gameCfg[state.game].custom.push(country);
-    state.availableCountries.push(country);
-    nameInput.value = '';
-    codeInput.value = '';
-    nameInput.focus();
-    renderCountrySetupList();
+    activeConfig().custom.push(country);
+    byId('country-form').reset();
+    byId('country-dialog').close();
+    byId('country-search').value = '';
+    rebuildPool();
+    const row = byId('country-list').children[state.availableCountries.indexOf(country)];
+    row.classList.add('is-new');
+    row.scrollIntoView({ block: 'nearest' });
+}
+
+function setPicks(delta = 0) {
+    const input = byId('picks-input');
+    const value = Number.parseInt(input.value, 10);
+    const picks = Math.min(10, Math.max(1, (Number.isNaN(value) ? 3 : value) + delta));
+    input.value = picks;
+    byId('fewer-btn').disabled = picks === 1;
+    byId('more-btn').disabled = picks === 10;
+    clearSetupError();
+    return picks;
 }
 
 function commenceOperation() {
-    const picksInput = document.getElementById('picks-input');
-    const rawPicks = parseInt(picksInput.value, 10);
-    const picks = Math.min(10, Math.max(1, Number.isNaN(rawPicks) ? 3 : rawPicks));
-    picksInput.value = picks;
-
-    if (state.players.length < 1) {
-        showSetupError('Enlist at least one commander before commencing.');
+    const picks = setPicks();
+    if (!state.players.length) {
+        byId('new-player-name').focus();
+        showSetupError('Enlist at least one commander before starting.');
         return;
     }
     const needed = state.players.length * picks;
     if (needed > state.availableCountries.length) {
-        showSetupError(
-            `${state.players.length} commander(s) × ${picks} picks needs ${needed} targets — ` +
-            `only ${state.availableCountries.length} available.`
-        );
+        showSetupError(`You need ${needed} countries for this draft. Add ${needed - state.availableCountries.length} more or reduce the picks.`);
         return;
     }
-    clearSetupError();
     state.picksPerPlayer = picks;
     switchPhase('order');
 }
@@ -679,8 +755,8 @@ function enterOrder() {
     state.wheel.rotation = 0;
     renderedOrderCount = 0;
 
-    const spinBtn = document.getElementById('spin-order-btn');
-    const proceedBtn = document.getElementById('to-country-phase-btn');
+    const spinBtn = byId('spin-order-btn');
+    const proceedBtn = byId('to-country-phase-btn');
     spinBtn.classList.remove('hidden');
     proceedBtn.classList.add('hidden');
 
@@ -696,7 +772,7 @@ function enterOrder() {
     sizeWheel();
     redrawWheel();
     if (document.fonts && document.fonts.load) {
-        document.fonts.load('18px "Marcellus SC"').then(() => {
+        document.fonts.load('700 18px "Barlow Condensed"').then(() => {
             // Don't clobber the spin animation or the winner-highlight frame.
             if (!state.wheel.isSpinning) redrawWheel();
         }).catch(() => {});
@@ -706,7 +782,7 @@ function enterOrder() {
 let renderedOrderCount = 0; // rows below this index already animated in
 
 function renderOrderList() {
-    const ol = document.getElementById('order-list');
+    const ol = byId('order-list');
     ol.innerHTML = '';
     for (let i = 0; i < state.players.length; i++) {
         const li = document.createElement('li');
@@ -720,7 +796,7 @@ function renderOrderList() {
             name.textContent = state.pickOrder[i];
         } else {
             li.className = 'order-row order-row--pending';
-            name.textContent = 'awaiting orders…';
+            name.textContent = 'Awaiting spin…';
         }
         li.appendChild(chip);
         li.appendChild(name);
@@ -743,8 +819,8 @@ function handleOrderWin(winner, index) {
     redrawWheel();
 
     if (state.wheelPlayers.length === 0) {
-        document.getElementById('spin-order-btn').classList.add('hidden');
-        document.getElementById('to-country-phase-btn').classList.remove('hidden');
+        byId('spin-order-btn').classList.add('hidden');
+        byId('to-country-phase-btn').classList.remove('hidden');
     }
 }
 
@@ -775,22 +851,24 @@ function enterCountry() {
 // Pick the smallest column count whose grid still fits the viewport height,
 // so the whole draft board is visible without scrolling where possible.
 function fitCrateGrid() {
-    const grid = document.getElementById('crate-grid');
+    const grid = byId('crate-grid');
     const n = state.draft.cratePool.length;
     if (!n || state.phase !== 'country') return;
 
-    const gap = 14;               // matches .crate-grid gap
-    const aspect = 5 / 4;         // matches .crate aspect-ratio 4/5
-    const minCardW = 64;
-    const maxCardW = 170;
+    grid.classList.toggle('compact', n > 40);
+    const styles = getComputedStyle(grid);
+    const gap = parseFloat(styles.columnGap);
+    const aspect = Number(styles.getPropertyValue('--card-height'));
+    const minCardW = 74;
+    const maxCardW = 150;
     const width = grid.clientWidth;
     const top = grid.getBoundingClientRect().top;
-    const height = Math.max(240, window.innerHeight - top - 120); // room for Complete Draft
+    const height = Math.max(240, window.innerHeight - top - 32);
 
-    const minCols = Math.max(1, Math.ceil((width + gap) / (maxCardW + gap)));
+    const minCols = Math.min(n, Math.ceil((width + gap) / (maxCardW + gap)));
     let cols = null;
     for (let c = minCols; c <= n; c++) {
-        const cardW = (width - gap * (c - 1)) / c;
+        const cardW = Math.min(maxCardW, (width - gap * (c - 1)) / c);
         if (cardW < minCardW) break;
         const rows = Math.ceil(n / c);
         if (rows * cardW * aspect + (rows - 1) * gap <= height) {
@@ -802,17 +880,19 @@ function fitCrateGrid() {
         // Nothing fits the height; use the densest readable layout and let the page scroll.
         cols = Math.max(1, Math.floor((width + gap) / (minCardW + gap)));
     }
-    grid.style.gridTemplateColumns = `repeat(${cols}, 1fr)`;
+    grid.style.gridTemplateColumns = `repeat(${Math.min(cols, n)}, minmax(0, ${maxCardW}px))`;
 }
 
 function renderCrates() {
-    const grid = document.getElementById('crate-grid');
+    const grid = byId('crate-grid');
     grid.innerHTML = '';
     state.draft.cratePool.forEach((_, i) => {
         const crate = document.createElement('button');
         crate.type = 'button';
         crate.className = 'crate';
         crate.dataset.crateId = i;
+        crate.setAttribute('aria-label', 'Open dossier ' + (i + 1));
+        crate.style.setProperty('--i', Math.min(i, 30));
 
         const inner = document.createElement('span');
         inner.className = 'crate-inner';
@@ -839,18 +919,11 @@ function renderCrates() {
 }
 
 function fillCrateBack(crate, country, playerName) {
+    crate.setAttribute('aria-label', `${country.name}, picked by ${playerName}`);
     const back = crate.querySelector('.crate-face--back');
     back.innerHTML = '';
 
-    const url = getFlagUrl(country);
-    if (url) {
-        const img = document.createElement('img');
-        img.src = url;
-        img.alt = `${country.name} flag`;
-        img.className = 'crate-flag';
-        back.appendChild(img);
-    }
-
+    back.append(flag(country, 'crate-flag'));
     const plate = document.createElement('span');
     plate.className = 'crate-nameplate';
     plate.textContent = country.name;
@@ -879,6 +952,8 @@ function renderCrateState() {
         crate.classList.toggle('locked', status === 'sealed' && done);
         crate.classList.toggle('selected', id === d.selectedCrateId);
         // Opened crates stay clickable so any past pick can be selected and vetoed.
+        if (status === 'opened') crate.setAttribute('aria-pressed', id === d.selectedCrateId);
+        if (status === 'burned') crate.removeAttribute('aria-pressed');
         crate.disabled = status === 'burned' || (status === 'sealed' && done);
     });
 }
@@ -924,7 +999,15 @@ function selectCrate(crateId) {
     updateDraftUI();
 }
 
+// Reserve one sealed dossier for each outstanding pick, including replacements.
+function canVeto() {
+    const d = state.draft;
+    const remaining = d.orderQueue.length - d.pickIndex + d.repickQueue.length;
+    return d.crateStatus.filter(s => s === 'sealed').length > remaining;
+}
+
 function vetoSelectedPick() {
+    if (!canVeto()) return;
     const d = state.draft;
     const id = d.selectedCrateId;
     if (id === null || d.crateStatus[id] !== 'opened') return;
@@ -946,63 +1029,64 @@ function vetoSelectedPick() {
 function updateDraftUI() {
     const d = state.draft;
     const done = draftDone();
-    const sealedLeft = d.crateStatus.some(s => s === 'sealed');
-    const banner = document.getElementById('current-picker-display');
+    const spare = canVeto();
+    const banner = byId('current-picker-display');
     const nameEl = banner.querySelector('.turn-name');
     const pickEl = banner.querySelector('.turn-pick');
+    const selected = byId('selected-pick');
+    const id = d.selectedCrateId;
+    selected.replaceChildren();
+    if (id !== null) {
+        const country = d.cratePool[id];
+        const label = textNode('span', country.name);
+        label.append(textNode('small', d.crateOwner[id]));
+        selected.append(flag(country, 'ledger-flag'), label);
+    }
 
     if (done) {
-        nameEl.textContent = 'All requisitions complete';
-        pickEl.textContent = 'Review, or select a pick to declare invalid';
-        banner.classList.add('turn-banner--done');
-    } else if (!sealedLeft) {
-        nameEl.textContent = 'No targets remain';
-        pickEl.textContent = 'The pool is exhausted';
+        nameEl.textContent = 'All picks complete';
+        pickEl.textContent = spare ? 'Select a pick to veto it, or finish the draft.' : 'No spare countries for a veto.';
         banner.classList.add('turn-banner--done');
     } else {
         const repick = d.repickQueue.length > 0;
         const player = repick ? d.repickQueue[0] : d.orderQueue[d.pickIndex];
         const pickNum = (d.assignments[player] ? d.assignments[player].length : 0) + 1;
-        nameEl.textContent = `${player}'s requisition`;
+        nameEl.textContent = `${player}'s turn`;
         pickEl.textContent = repick
             ? 'Replacement pick'
             : `Pick ${pickNum} / ${state.picksPerPlayer}`;
         banner.classList.remove('turn-banner--done');
     }
 
-    document.getElementById('complete-draft-btn').classList.toggle('hidden', !(done || !sealedLeft));
-    document.getElementById('veto-btn').disabled = d.selectedCrateId === null;
+    byId('complete-draft-btn').classList.toggle('hidden', !done);
+    const veto = byId('veto-btn');
+    veto.disabled = id === null || !spare;
+    veto.title = !spare ? 'No spare countries for a replacement pick'
+        : id === null ? 'Select a revealed dossier' : 'Veto ' + d.cratePool[id].name;
     renderCrateState();
 }
 
 let renderedLedgerCounts = Object.create(null); // per-player rows already animated in
 
 function renderAssignments() {
-    const container = document.getElementById('assignments-container');
+    const container = byId('assignments-container');
     container.innerHTML = '';
     state.pickOrder.forEach(p => {
-        const list = state.draft.assignments[p];
-        if (!list || list.length === 0) return;
+        const list = state.draft.assignments[p] || [];
 
         const group = document.createElement('div');
         group.className = 'ledger-group';
         const title = document.createElement('h4');
         title.textContent = p;
         group.appendChild(title);
+        if (!list.length) group.append(textNode('span', 'Waiting for picks', 'waiting'));
 
         const prevCount = renderedLedgerCounts[p] || 0;
         renderedLedgerCounts[p] = list.length;
         list.forEach((c, idx) => {
             const row = document.createElement('div');
             row.className = 'ledger-row' + (idx >= prevCount ? ' is-new' : '');
-            const url = getFlagUrl(c);
-            if (url) {
-                const img = document.createElement('img');
-                img.src = url;
-                img.alt = `${c.name} flag`;
-                img.className = 'flag-frame ledger-flag';
-                row.appendChild(img);
-            }
+            row.append(flag(c, 'ledger-flag'));
             const span = document.createElement('span');
             span.textContent = c.name;
             row.appendChild(span);
@@ -1017,14 +1101,14 @@ function renderAssignments() {
    ========================================================================= */
 
 function renderSummary() {
-    const container = document.getElementById('final-summary-container');
+    const container = byId('final-summary-container');
     container.innerHTML = '';
     state.pickOrder.forEach((p, idx) => {
         const list = state.draft.assignments[p];
         if (!list || list.length === 0) return;
 
         const card = document.createElement('div');
-        card.className = 'summary-card panel--gold';
+        card.className = 'summary-card panel';
         card.style.setProperty('--i', idx);
 
         const title = document.createElement('h3');
@@ -1034,14 +1118,7 @@ function renderSummary() {
         list.forEach(c => {
             const row = document.createElement('div');
             row.className = 'summary-row';
-            const url = getFlagUrl(c);
-            if (url) {
-                const img = document.createElement('img');
-                img.src = url;
-                img.alt = `${c.name} flag`;
-                img.className = 'flag-frame summary-flag';
-                row.appendChild(img);
-            }
+            row.append(flag(c, 'summary-flag'));
             const span = document.createElement('span');
             span.textContent = c.name;
             row.appendChild(span);
@@ -1068,7 +1145,7 @@ function resetForNewDraft() {
         assignments: Object.create(null),
     });
     ['order-list', 'assignments-container', 'crate-grid', 'final-summary-container']
-        .forEach(id => { document.getElementById(id).innerHTML = ''; });
+        .forEach(id => { byId(id).innerHTML = ''; });
     switchPhase('setup');
 }
 
@@ -1077,55 +1154,71 @@ function resetForNewDraft() {
    ========================================================================= */
 
 function wireEvents() {
-    document.getElementById('add-player-btn').addEventListener('click', addPlayer);
-    document.getElementById('new-player-name').addEventListener('keydown', e => {
-        if (e.key === 'Enter') addPlayer();
+    byId('sound-btn').addEventListener('click', event => {
+        state.sound = !state.sound;
+        if (!state.sound) {
+            wheelAudio.pause();
+            crateAudio.pause();
+        }
+        const button = event.currentTarget;
+        button.setAttribute('aria-pressed', state.sound);
+        button.title = state.sound ? 'Mute sound effects' : 'Enable sound effects';
+        button.querySelector('use').setAttribute('href', state.sound ? '#i-sound' : '#i-mute');
     });
-
-    document.getElementById('add-country-btn').addEventListener('click', addCountry);
-    ['new-country-name', 'new-country-code'].forEach(id => {
-        document.getElementById(id).addEventListener('keydown', e => {
-            if (e.key === 'Enter') addCountry();
-        });
+    byId('help-btn').addEventListener('click', () => byId('help-dialog').showModal());
+    byId('dlc-btn').addEventListener('click', () => byId('dlc-dialog').showModal());
+    byId('custom-btn').addEventListener('click', () => {
+        byId('country-error').classList.add('hidden');
+        byId('country-dialog').showModal();
     });
-
-    document.getElementById('start-btn').addEventListener('click', commenceOperation);
-
-    document.querySelectorAll('.mode-btn').forEach(btn => {
-        btn.addEventListener('click', () => selectGame(btn.dataset.game));
+    document.querySelectorAll('.close-dialog').forEach(btn => {
+        btn.addEventListener('click', () => btn.closest('dialog').close());
+    });
+    byId('recruit-form').addEventListener('submit', addPlayer);
+    byId('country-form').addEventListener('submit', addCountry);
+    byId('country-search').addEventListener('input', () => renderCountrySetupList());
+    byId('fewer-btn').addEventListener('click', () => setPicks(-1));
+    byId('more-btn').addEventListener('click', () => setPicks(1));
+    byId('picks-input').addEventListener('change', () => setPicks());
+    byId('start-btn').addEventListener('click', commenceOperation);
+    byId('game-select').addEventListener('change', selectGame);
+    byId('mod-select').addEventListener('change', selectGame);
+    byId('restore-btn').addEventListener('click', () => {
+        activeConfig().removed.clear();
+        rebuildPool();
     });
     document.querySelectorAll('.preset-chip').forEach(chip => {
         chip.addEventListener('click', () => {
-            if (chip.hasAttribute('data-all')) {
-                state.gameCfg[state.game].tiers = new Set(TIERS);
-                rebuildPool();
-            } else {
-                toggleTier(chip.dataset.tier);
-            }
+            const { tier } = chip.dataset;
+            const cfg = activeConfig();
+            if (!tier) cfg.tiers = new Set(TIERS);
+            else if (cfg.tiers.has(tier)) cfg.tiers.delete(tier);
+            else cfg.tiers.add(tier);
+            rebuildPool();
         });
     });
 
-    document.getElementById('spin-order-btn').addEventListener('click', () => {
+    byId('spin-order-btn').addEventListener('click', () => {
         spinToWinner(state.wheelPlayers, 'order-wheel', handleOrderWin);
     });
-    document.getElementById('to-country-phase-btn').addEventListener('click', () => {
+    byId('to-country-phase-btn').addEventListener('click', () => {
         switchPhase('country');
     });
-    wireWheelPointer(document.getElementById('order-wheel'));
+    wireWheelPointer(byId('order-wheel'));
 
-    document.getElementById('crate-grid').addEventListener('click', (e) => {
+    byId('crate-grid').addEventListener('click', (e) => {
         const crate = e.target.closest('.crate');
         if (!crate) return;
         const id = Number(crate.dataset.crateId);
         if (state.draft.crateStatus[id] === 'sealed') openCrate(id);
         else selectCrate(id);
     });
-    document.getElementById('veto-btn').addEventListener('click', vetoSelectedPick);
-    document.getElementById('complete-draft-btn').addEventListener('click', () => {
+    byId('veto-btn').addEventListener('click', vetoSelectedPick);
+    byId('complete-draft-btn').addEventListener('click', () => {
         switchPhase('summary');
     });
 
-    document.getElementById('restart-btn').addEventListener('click', resetForNewDraft);
+    byId('restart-btn').addEventListener('click', resetForNewDraft);
 
     let resizeTimer = null;
     window.addEventListener('resize', () => {
@@ -1145,10 +1238,7 @@ function wireEvents() {
     });
 }
 
-function init() {
-    renderRecruitList();
-    selectGame(state.game); // builds the pool and renders the target list
-}
-
+setupDlcOptions();
+renderRecruitList();
+selectGame();
 wireEvents();
-init();
